@@ -1341,6 +1341,7 @@ final class AppState: ObservableObject {
         mic.stop()
         endAudioCapture()
         if notify { session?.stopLive() }
+        overlay.model.cancelStreamingReply()
         overlay.model.setMicLevel(0)
         overlay.model.set(state: .idle)
     }

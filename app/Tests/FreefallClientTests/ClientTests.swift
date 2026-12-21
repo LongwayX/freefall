@@ -980,15 +980,66 @@ import Testing
         #expect(b3.expired(at: b3.start + 10))
     }
 
+    @MainActor @Test func interruptedLiveReplyDisappearsWithoutAFinalTranscript() throws {
+        let overlay = OverlayController()
+        let session = ClientSession(config: SessionConfig(), overlay: overlay)
+        session.handle(Envelope(type: EventType.liveState, ts: 0, data: ["on": true]))
+        session.handle(Envelope(type: EventType.liveTranscript, ts: 1,
+                                data: ["role": "agent", "text": "An unfinished", "final": false]))
+        let start = try #require(overlay.model.bubble?.start)
+        overlay.model.advance(pointer: .zero, now: start + 10)
+        #expect(overlay.model.bubble?.streaming == true)
+
+        let interrupt = Envelope(type: EventType.liveActivity, ts: 2,
+                                 data: ["who": "agent", "active": false, "interrupted": true])
+        session.handle(interrupt)
+        overlay.model.advance(pointer: .zero, now: start + 60)
+        #expect(overlay.model.bubble == nil)
+
+        session.handle(Envelope(type: EventType.liveTranscript, ts: 3,
+                                data: ["role": "agent", "text": "New reply", "final": true]))
+        session.handle(interrupt)
+        #expect(overlay.model.bubble?.text == "New reply")
+    }
+
+    @MainActor @Test func partialLiveReplyEndsOnLocalStopRemoteStopAndClose() {
+        let overlay = OverlayController()
+        let session = ClientSession(config: SessionConfig(), overlay: overlay)
+        let partial = Envelope(type: EventType.liveTranscript, ts: 1,
+                               data: ["role": "agent", "text": "Partial", "final": false])
+        let on = Envelope(type: EventType.liveState, ts: 0, data: ["on": true])
+        session.handle(on)
+        session.handle(partial)
+        session.stopLive()
+        #expect(overlay.model.bubble == nil)
+        session.handle(partial)  // in flight when Live was switched off
+        #expect(overlay.model.bubble == nil)
+
+        session.handle(on)
+        session.handle(partial)
+        #expect(overlay.model.bubble?.streaming == true)
+        session.handle(Envelope(type: EventType.liveState, ts: 2, data: ["on": false]))
+        #expect(overlay.model.bubble == nil)
+
+        session.handle(on)
+        session.handle(partial)
+        #expect(overlay.model.bubble?.streaming == true)
+        session.close()
+        #expect(overlay.model.bubble == nil)
+    }
+
     @Test func voicePlayerEchoGuardCoversPlaybackAndTail() {
         var now = 100.0
         let player = VoicePlayer(clock: { now })
-        player.echoTailSeconds = 0.45
         #expect(!player.isEchoGuardActive)
-        player.markPlayback(active: true)
+        let previous = player.bufferScheduled()
+        player.flush()
+        let current = player.bufferScheduled()
+        player.bufferPlayedBack(previous)
+        now = 100.8
         #expect(player.isEchoGuardActive)
         now = 101.0
-        player.markPlayback(active: false)
+        player.bufferPlayedBack(current)
         #expect(player.isEchoGuardActive)
         now = 101.4
         #expect(player.isEchoGuardActive)

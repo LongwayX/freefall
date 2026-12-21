@@ -206,9 +206,10 @@ public final class VoicePlayer {
     public var onLevel: ((Double) -> Void)?
     /// Seconds after playback finishes during which mic audio stays gated to
     /// absorb room/speaker echo and prevent TTS self-trigger loops.
-    public var echoTailSeconds: Double = 0.45
+    private let echoTailSeconds: Double = 0.45
 
     private let stateLock = NSLock()
+    private var echoGuardEnabled = true
     private var pendingBuffers = 0
     private var generation: UInt64 = 0
     private var lastPlaybackEnd: Double = -.infinity
@@ -218,23 +219,33 @@ public final class VoicePlayer {
         self.clock = clock
     }
 
-    /// True while TTS audio is actively playing or within `echoTailSeconds` of
-    /// playback finishing. Safe to read from audio capture threads.
+    /// The session selects the policy on the main thread. The audio tap
+    /// reads it under the same lock as the playback state.
+    func setEchoGuardEnabled(_ enabled: Bool) {
+        stateLock.withLock { echoGuardEnabled = enabled }
+    }
+
+    /// A duplex model needs live microphone audio even during the echo tail.
     public var isEchoGuardActive: Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
+        guard echoGuardEnabled else { return false }
         if pendingBuffers > 0 { return true }
         return (clock() - lastPlaybackEnd) < echoTailSeconds
     }
 
-    /// Test helper to simulate active/completed playback without audio hardware.
-    public func markPlayback(active: Bool) {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        if active {
+    func bufferScheduled() -> UInt64 {
+        stateLock.withLock {
             pendingBuffers += 1
-        } else {
-            pendingBuffers = max(0, pendingBuffers - 1)
+            return generation
+        }
+    }
+
+    func bufferPlayedBack(_ token: UInt64) {
+        stateLock.withLock {
+            // Callbacks from a flushed queue cannot finish the next reply.
+            guard token == generation, pendingBuffers > 0 else { return }
+            pendingBuffers -= 1
             if pendingBuffers == 0 { lastPlaybackEnd = clock() }
         }
     }
@@ -262,20 +273,9 @@ public final class VoicePlayer {
             started = true
         }
         guard let player = node else { return }
-        stateLock.lock()
-        pendingBuffers += 1
-        let gen = generation
-        stateLock.unlock()
+        let gen = bufferScheduled()
         player.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            guard let self else { return }
-            self.stateLock.lock()
-            if self.generation == gen {
-                self.pendingBuffers = max(0, self.pendingBuffers - 1)
-                if self.pendingBuffers == 0 {
-                    self.lastPlaybackEnd = self.clock()
-                }
-            }
-            self.stateLock.unlock()
+            self?.bufferPlayedBack(gen)
         }
     }
 

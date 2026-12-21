@@ -182,6 +182,13 @@ public final class BuddyModel: ObservableObject {
             bubble = Bubble(text: text, style: .say, start: now, streaming: !final, instant: true)
         }
     }
+
+    /// A cut-off reply may never get a final transcript. Leave any newer
+    /// user transcript or completed reply alone.
+    public func cancelStreamingReply() {
+        if bubble?.streaming == true { bubble = nil }
+    }
+
     public func transcript(_ text: String) { bubble = Bubble(text: text, style: .transcript, start: Self.now) }
 
     /// Who answered the confirmation pill; logged with every approval.
