@@ -171,6 +171,12 @@ public final class BuddyModel: ObservableObject {
     public func say(_ text: String) { bubble = Bubble(text: text, style: .say, start: Self.now) }
     /// Smoothly updates an in-progress live agent reply without resetting the type-on animation.
     public func streamSay(_ text: String, final: Bool) {
+        // A whitespace-only turn may never receive a final transcript.
+        // Check the cumulative text so spaces between words survive.
+        guard !text.allSatisfy(\.isWhitespace) else {
+            cancelStreamingReply()
+            return
+        }
         let now = Self.now
         if var current = bubble, current.style == .say, current.streaming {
             current.text = text

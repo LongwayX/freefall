@@ -980,6 +980,33 @@ import Testing
         #expect(b3.expired(at: b3.start + 10))
     }
 
+    @MainActor @Test func blankLiveSnapshotsNeverLeaveAStreamingBubble() {
+        let model = BuddyModel()
+        for blank in ["", " ", "\u{3000}", "\t\n"] {
+            model.streamSay(blank, final: false)
+            #expect(model.bubble == nil)
+            model.streamSay("Preview", final: false)
+            model.streamSay(blank, final: false)
+            model.advance(pointer: .zero, now: BuddyModel.now + 60)
+            #expect(model.bubble == nil)
+        }
+        model.say("Finished")
+        model.streamSay(" ", final: true)
+        #expect(model.bubble?.text == "Finished")
+    }
+
+    @MainActor @Test func liveSnapshotsPreserveSpacesBetweenWords() throws {
+        let model = BuddyModel()
+        model.streamSay("Hello", final: false)
+        let start = try #require(model.bubble?.start)
+        model.streamSay("Hello ", final: false)
+        #expect(model.bubble?.text == "Hello ")
+        #expect(model.bubble?.start == start)
+        model.streamSay("Hello there", final: true)
+        #expect(model.bubble?.text == "Hello there")
+        #expect(model.bubble?.streaming == false)
+    }
+
     @MainActor @Test func interruptedLiveReplyDisappearsWithoutAFinalTranscript() throws {
         let overlay = OverlayController()
         let session = ClientSession(config: SessionConfig(), overlay: overlay)
